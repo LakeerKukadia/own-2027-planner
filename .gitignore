@@ -1,0 +1,7 @@
+.env
+.env.*
+!.env.example
+.vercel
+node_modules
+# Generated from icons/*.png.b64 on install/deploy
+icons/*.png
