@@ -52,3 +52,4 @@ A database that is queried every minute never sleeps and would use up Neon's fre
 The daily lines, questions and hints are at the top of `public/app.js`, under "content you can edit". After changing files in `public/`, also raise the number in `CACHE` in `public/sw.js`.
 
 The code is under the MIT License. The fonts, Bricolage Grotesque and Figtree, are under the SIL Open Font License.
+        
