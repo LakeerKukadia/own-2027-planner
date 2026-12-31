@@ -1,6 +1,6 @@
 /* Keeps the app opening without a connection, and shows reminders.
    Newest files first; the saved copy is only used offline. Planner data is never cached here. */
-const CACHE = 'keel-3';
+const CACHE = 'keel-5';
 const FILES = ['/', '/app.js', '/style.css', '/manifest.webmanifest', '/fonts/bricolage.woff2', '/fonts/figtree.woff2', '/fonts/rupee.woff2',
   '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png', '/icons/favicon-32.png', '/icons/badge-96.png'];
 
