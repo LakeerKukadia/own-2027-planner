@@ -1,15 +1,9 @@
 {
-  "dependencies": {
-    "@neondatabase/serverless": "^1.0.0",
-    "web-push": "^4.0.0"
-  },
-  "engines": {
-    "node": ">=20"
-  },
   "name": "own-2027-planner",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "scripts": {
-    "postinstall": "node scripts/generate-icons.mjs"
-  }
+  "engines": { "node": "24.x" },
+  "scripts": { "test": "node --test" },
+  "dependencies": { "pg": "^8.23.1", "web-push": "^3.6.7" }
 }

@@ -1,75 +1,66 @@
-import { ensureTable, getSql, sendJson, serverConfigured } from '../lib/server.js';
-import {
-  claimSend,
-  dueNotifications,
-  ensurePushTables,
-  getOrCreateDispatchSecret,
-  listSubscriptions,
-  secretMatches,
-  sendToSubscription,
-} from '../lib/push.js';
+import { ensureTables, json, missing, same, sql } from '../lib/server.js';
+import { devices, pingSecret, send } from '../lib/push.js';
+import { message, settings, windows } from '../lib/reminders.js';
 
-/* Scheduled dispatch. Vercel Hobby cron is once-a-day and imprecise, so an
-   external pinger (cron-job.org, free) calls this every minute with the
-   dispatch secret. Each call checks every subscribed device's local time
-   and sends whatever is due; push_sent guarantees no duplicates however
-   often it is pinged. */
-export default async function handler(req, res) {
-  if (req.method !== 'GET' && req.method !== 'POST') {
-    return sendJson(res, 405, { error: 'Method not allowed' });
-  }
-  if (!serverConfigured()) {
-    return sendJson(res, 500, { error: 'Server is not configured. Set DATABASE_URL, APP_PASSWORD and SESSION_SECRET in Vercel, then redeploy.' });
-  }
+/* An outside pinger calls this every minute. A database that is queried every minute never
+   sleeps and would use up a free plan, so the schedule is kept in memory for an hour and the
+   database is only read again when a reminder is due. */
+const HOUR = 36e5;
+let plan = null;
 
-  const authHeader = String(req.headers?.authorization || '');
-  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
-  let querySecret = '';
+async function schedule() {
+  if (plan && Date.now() - plan.at < HOUR) return plan;
+  await ensureTables();
+  const rows = await sql`select k, v from keel_items where k in ('ready', 'wake') or k like 'remind/%'`;
+  plan = {
+    at: Date.now(),
+    secret: await pingSecret(),
+    settings: settings(Object.fromEntries(rows.map((r) => [r.k, r.v]))),
+    zones: [...new Set((await devices()).map((d) => d.timezone))],
+  };
+  return plan;
+}
+
+export async function GET(req) {
+  const m = missing();
+  if (m) return json({ missing: m }, 503);
+  const given = (req.headers.get('authorization') || '').replace(/^Bearer /, '') || new URL(req.url).searchParams.get('secret') || '';
+  if (!given) return json({}, 401);
   try {
-    querySecret = new URL(req.url, 'http://localhost').searchParams.get('secret') || '';
-  } catch { /* ignore */ }
-  const candidate = bearer || querySecret;
-  if (!candidate) return sendJson(res, 401, { error: 'Missing dispatch secret' });
-  if (process.env.CRON_SECRET && !secretMatches(candidate, process.env.CRON_SECRET)) {
-    return sendJson(res, 401, { error: 'Wrong dispatch secret' });
-  }
-
-  try {
-    const sql = getSql();
-    await ensurePushTables(sql);
-    await ensureTable(sql);
-
-    if (!process.env.CRON_SECRET) {
-      const expected = await getOrCreateDispatchSecret(sql);
-      if (!secretMatches(candidate, expected)) {
-        return sendJson(res, 401, { error: 'Wrong dispatch secret' });
-      }
-    }
-
-    const stateRows = await sql`SELECT data FROM planner_state WHERE id = 'main'`;
-    const state = stateRows[0] ? stateRows[0].data : null;
-    const subscriptions = await listSubscriptions(sql);
+    let p = await schedule();
+    if (!same(given, p.secret)) return json({}, 401);
     const now = new Date();
-    const sent = [];
+    if (!p.zones.some((z) => windows(p.settings, z, now).length)) return json({ due: 0 });
 
-    for (const sub of subscriptions) {
-      for (const due of dueNotifications(state, sub.timezone, now)) {
-        const claimed = await claimSend(sql, due.kind, due.localDate, sub.endpoint);
-        if (!claimed) continue; /* already sent for this device today */
-        const result = await sendToSubscription(sql, sub, due.payload);
-        sent.push({
-          kind: due.kind,
-          date: due.localDate,
-          timezone: sub.timezone,
-          delivered: result.ok,
-          pruned: result.pruned,
-        });
+    // Something may be due: read it all fresh.
+    const rows = await sql`
+      select k, v from keel_items
+      where k in ('ready', 'wake') or k like 'remind/%' or k like 'todos/%' or k like 'opening/%' or k like 'income/%' or k like 'sprint/%'
+         or k like ${'days/' + new Date(now - 864e5).toISOString().slice(0, 10) + '/%'}
+         or k like ${'days/' + now.toISOString().slice(0, 10) + '/%'}
+         or k like ${'days/' + new Date(+now + 864e5).toISOString().slice(0, 10) + '/%'}`;
+    const items = Object.fromEntries(rows.map((r) => [r.k, r.v]));
+    let due = 0;
+    let sent = 0;
+    for (const device of await devices()) {
+      for (const w of windows(settings(items), device.timezone, now)) {
+        const payload = message(w, items);
+        if (!payload) continue;
+        // Claim the slot first, so repeated pings can never send the same reminder twice.
+        const claimed = await sql`
+          insert into push_sent (kind, local_date, endpoint) values (${w.kind}, ${w.date}, ${device.endpoint})
+          on conflict do nothing returning kind`;
+        if (!claimed.length) continue;
+        due++;
+        if (await send(device, payload)) sent++;
       }
     }
-
-    return sendJson(res, 200, { ok: true, checked: subscriptions.length, sent });
+    if (due) await sql`delete from push_sent where sent_at < now() - interval '30 days'`;
+    return json({ due, sent });
   } catch (error) {
-    console.error('cron notify error', error);
-    return sendJson(res, 500, { error: 'Database error. Check DATABASE_URL in Vercel and redeploy.' });
+    console.error('reminders failed:', error.message);
+    return json({ database: false }, 500);
   }
 }
+
+export const POST = GET;

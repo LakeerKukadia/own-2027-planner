@@ -25,7 +25,7 @@ hold no user data, and pay nothing for their usage.
 
 Note: the button sets up the project and variables, but each person still
 adds their Neon database from the Vercel Storage tab and redeploys. That
-is steps 3–4 in `docs/DEPLOY-YOUR-OWN.md`. Link that guide right under the
+is steps 2–3 in `docs/DEPLOY-YOUR-OWN.md`. Link that guide right under the
 button; it is written for the person deploying, not for you.
 
 ## What to tell people
